@@ -728,7 +728,12 @@ KERNEL WG(256) void d_find_q(FindArgs a) {
 }
 
 DEV i32 dot4(u32 a, u32 b, i32 c) {                         // four products of signed bytes
-#if defined(__GFX10__)
+#if RDNA1
+    i32 r = c;
+#pragma unroll
+    for (int j = 0; j < 4; ++j) r += (i32)(i8)((a >> (8 * j)) & 0xFF) * (i32)(i8)((b >> (8 * j)) & 0xFF);
+    return r;
+#elif defined(__GFX10__)
     return __builtin_amdgcn_sdot4(a, b, c, false);
 #else
     return __builtin_amdgcn_sudot4(true, a, true, b, c, false);

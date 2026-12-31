@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 #[path = "src/qwen4/grids.rs"]
 mod grids;
 
-/// Every RDNA 3 (gfx110x), RDNA 3.5 (gfx115x) and RDNA 4 (gfx120x) chip this compiler knows as a product, and the RDNA 2 cards with
-/// 8 GB or more (gfx1030 to 1032). RDNA 2 inside processors is far too slow.
-const CHIPS: [&str; 13] = ["gfx1030", "gfx1031", "gfx1032", "gfx1100", "gfx1101", "gfx1102", "gfx1103", "gfx1150", "gfx1151", "gfx1152", "gfx1153", "gfx1200", "gfx1201"];
+/// Every RDNA 3 (gfx110x), RDNA 3.5 (gfx115x) and RDNA 4 (gfx120x) chip this compiler knows as a product, the RDNA 2 cards with
+/// 8 GB or more (gfx1030 to 1032), and the RDNA 1 RX 5700 XT (gfx1010) experimental target. RDNA 2 inside processors is far too slow.
+const CHIPS: [&str; 14] = ["gfx1010", "gfx1030", "gfx1031", "gfx1032", "gfx1100", "gfx1101", "gfx1102", "gfx1103", "gfx1150", "gfx1151", "gfx1152", "gfx1153", "gfx1200", "gfx1201"];
 
 /// Every kernel variant, the long ones first, so that the short ones fill the gaps. PYROCLAST_KERNELS builds only the named
 /// ones (for example PYROCLAST_KERNELS=muse); the others are embedded empty and refuse to load at run time.

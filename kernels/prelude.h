@@ -15,6 +15,13 @@
 #else
 #define RDNA2 0
 #endif
+// RDNA 1 (gfx101x) shares the GFX10/no-matrix-units path but lacks the dot-product instructions
+// (dot10-insts / dot1-insts are RDNA 2+), so its dot products are ordinary FMA/IMUL sequences.
+#if defined(__gfx1010__) || defined(__gfx1011__) || defined(__gfx1012__)
+#define RDNA1 1
+#else
+#define RDNA1 0
+#endif
 
 #define KERNEL extern "C" __attribute__((global))
 #define DEV static __attribute__((device)) __attribute__((always_inline)) inline
@@ -152,16 +159,26 @@ typedef f16 f16x2s __attribute__((ext_vector_type(2)));
 struct Row16 { u32 w[8]; };
 template <bool BF> DEV f32 dot2(u32 a, u32 b, f32 c) {
     if constexpr (BF) return c + as_f32(a << 16) * as_f32(b << 16) + as_f32(a & 0xFFFF0000u) * as_f32(b & 0xFFFF0000u);
-    else return __builtin_amdgcn_fdot2(__builtin_bit_cast(f16x2s, a), __builtin_bit_cast(f16x2s, b), c, false);
+#if RDNA1
+    const f16x2s x = __builtin_bit_cast(f16x2s, a), y = __builtin_bit_cast(f16x2s, b);
+    return c + (f32)x[0] * (f32)y[0] + (f32)x[1] * (f32)y[1];
+#else
+    return __builtin_amdgcn_fdot2(__builtin_bit_cast(f16x2s, a), __builtin_bit_cast(f16x2s, b), c, false);
+#endif
 }
 // Copy and product in one instruction: lane I of each eight lends its `t` to the eight. The compiler does not merge the two by itself.
 template <int I> DEV f32 dot2_of(u32 t, u32 w, f32 c) {
-#ifdef __GFX10__
+#if RDNA1
+    const u32 td = __builtin_amdgcn_mov_dpp8(t, I * 011111111);
+    const f16x2s x = __builtin_bit_cast(f16x2s, td), y = __builtin_bit_cast(f16x2s, w);
+    return c + (f32)x[0] * (f32)y[0] + (f32)x[1] * (f32)y[1];
+#elif defined(__GFX10__)
     __asm__("v_dot2c_f32_f16_dpp %0, %1, %2 dpp8:[%c3,%c3,%c3,%c3,%c3,%c3,%c3,%c3] fi:1" : "+v"(c) : "v"(t), "v"(w), "i"(I));
+    return c;
 #else
     __asm__("v_dot2acc_f32_f16_dpp %0, %1, %2 dpp8:[%c3,%c3,%c3,%c3,%c3,%c3,%c3,%c3] fi:1" : "+v"(c) : "v"(t), "v"(w), "i"(I));
-#endif
     return c;
+#endif
 }
 // Lane I's f32 times this lane's.
 template <int I> DEV f32 fma_of(f32 t, f32 w, f32 c) {
@@ -178,7 +195,13 @@ template <int I = 0> DEV void dots_of(u32 t, u32 w, f32x8& c) {
 }
 // The same with four whole numbers of 8 bits each.
 template <int I> DEV i32 dot4_of(u32 t, u32 w, i32 c) {
-#ifdef __GFX10__
+#if RDNA1
+    const u32 td = __builtin_amdgcn_mov_dpp8(t, I * 011111111);
+    i32 r = c;
+#pragma unroll
+    for (int j = 0; j < 4; ++j) r += (i32)(i8)((td >> (8 * j)) & 0xFF) * (i32)(i8)((w >> (8 * j)) & 0xFF);
+    return r;
+#elif defined(__GFX10__)
     __asm__("v_dot4c_i32_i8_dpp %0, %1, %2 dpp8:[%c3,%c3,%c3,%c3,%c3,%c3,%c3,%c3] fi:1" : "+v"(c) : "v"(t), "v"(w), "i"(I));
     return c;
 #else

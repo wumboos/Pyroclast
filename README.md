@@ -35,6 +35,8 @@ except that what you write stays on your computer.
 > [4-bit Qwen4 with 32 GB](docs/bench-results/2026-12-22-table-on-ssd/README.md) and a 12 or 16 GB card, both only measured by limiting a bigger PC ([tell us how it goes](https://github.com/AlienTekOrigin/Pyroclast/issues/29));
 > and the [RX 6000 series](docs/HARDWARE.md#testing-on-an-rx-6000).
 
+> **RDNA 1 fork note:** this branch adds experimental `gfx1010` (RX 5700 XT / RX 5600 XT) support on Linux for Qwen4, using the RDNA 2 no-matrix-units path with scalar dot-product fallbacks. See [docs/RDNA1.md](docs/RDNA1.md). Only the Qwen4 kernel set has been smoke-tested.
+
 ## Models
 
 | | Model family | What runs | Needs | Longest chat |
@@ -72,7 +74,8 @@ One quick run each, so small differences mean nothing.
 | ✅ **Tested**, some with [certain models only](docs/HARDWARE.md#graphics-cards) | RX 7900 XTX, RX 7900 XT, RX 7800 XT, RX 9070 XT, RX 9060 XT, RX 6950 XT, RX 6800 XT, RX 6800M | Ryzen 9 9950X3D and 5950X, Ryzen 7 5700X, 5800X3D and 7700 | Windows 11, Windows 10 (one report), Linux (the page not yet) |
 | 🟡 **Should work** | other RX 7000 and Radeon PRO W7000 | any other with AVX2 | |
 | 🧪 **Experimental** | other RX 6000 from the RX 6600 up, other RX 9000, graphics inside Ryzen processors | | |
-| ❌ **No** | RX 6500 XT, RX 6400, RX 5000 and older, NVIDIA, Intel | without AVX2, ARM | macOS |
+| 🧪 **Experimental (this fork)** | RX 5700 XT / RX 5600 XT (`gfx1010`); Qwen4 only | AVX2 | Linux (smoke-tested) |
+| ❌ **No** | RX 6500 XT, RX 6400, other RX 5000 and older, NVIDIA, Intel | without AVX2, ARM | macOS |
 
 Building it needs ROCm 10.2. On Windows, running it needs only a current graphics driver. [Every card, processor and memory size in detail](docs/HARDWARE.md)
 

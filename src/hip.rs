@@ -162,8 +162,8 @@ impl Gpu {
     /// Whether the matrix units are of the RDNA 4 kind (or, in the test build, act like it).
     pub fn rdna4(&self) -> bool { cfg!(feature = "as-rdna4") || self.chip.starts_with("gfx12") }
     /// Whether there are no matrix units (or, in the test build, as if).
-    pub fn rdna2(&self) -> bool { cfg!(feature = "as-rdna2") || self.chip.starts_with("gfx103") }
-    pub fn family(&self) -> &'static str { if self.chip.starts_with("gfx12") { "RDNA 4" } else if self.chip.starts_with("gfx103") { "RDNA 2" } else if self.chip.starts_with("gfx115") { "RDNA 3.5" } else { "RDNA 3" } }
+    pub fn rdna2(&self) -> bool { cfg!(feature = "as-rdna2") || self.chip.starts_with("gfx103") || self.chip.starts_with("gfx101") }
+    pub fn family(&self) -> &'static str { if self.chip.starts_with("gfx12") { "RDNA 4" } else if self.chip.starts_with("gfx101") { "RDNA 1" } else if self.chip.starts_with("gfx103") { "RDNA 2" } else if self.chip.starts_with("gfx115") { "RDNA 3.5" } else { "RDNA 3" } }
     pub fn nemochonk(&self) -> &'static [u8] { self.codes().unwrap().1 }
     pub fn qwen4(&self) -> &'static [u8] { self.codes().unwrap().2 }
     pub fn qwen4k(&self) -> &'static [u8] { self.codes().unwrap().4 }
@@ -214,7 +214,7 @@ fn choose(want: Option<usize>, all: Vec<Gpu>, built: impl Fn(&str) -> bool) -> R
 /// Whether the cards that Pyroclast can use are all RDNA 2. The numbers are Linux's gfx_target_version: 100300 for gfx1030, 0 for a processor.
 /// Older graphics do not count: Pyroclast never takes them, and many Ryzens have some inside (90012).
 #[cfg(any(test, not(windows)))]
-fn only_rdna2(versions: &[u32]) -> bool { let mut v = versions.iter().filter(|&&v| v >= 100300).peekable(); v.peek().is_some() && v.all(|v| v / 100 == 1003) }
+fn only_rdna2(versions: &[u32]) -> bool { let mut v = versions.iter().filter(|&&v| v >= 100100).peekable(); v.peek().is_some() && v.all(|v| v / 100 == 1003 || v / 100 == 1001) }
 /// On Linux, prompts hung on an RDNA 2 card in most runs, but in none of ten with a single hardware queue (issue 32; the cause is not known).
 /// The runtime reads this when it is loaded. Someone's own setting stays.
 #[cfg(not(windows))]
@@ -222,13 +222,13 @@ fn settle_queues() {
     if std::env::var_os("GPU_MAX_HW_QUEUES").is_some() { return; }
     let Ok(nodes) = std::fs::read_dir("/sys/class/kfd/kfd/topology/nodes") else { return };
     let v: Vec<u32> = nodes.flatten().filter_map(|n| std::fs::read_to_string(n.path().join("properties")).ok()?.lines().find_map(|l| l.strip_prefix("gfx_target_version ")?.trim().parse().ok())).collect();
-    if only_rdna2(&v) { std::env::set_var("GPU_MAX_HW_QUEUES", "1"); eprintln!("  RDNA 2 on Linux: one hardware queue, because prompts can hang with more (GPU_MAX_HW_QUEUES changes it)"); }
+    if only_rdna2(&v) { std::env::set_var("GPU_MAX_HW_QUEUES", "1"); eprintln!("  RDNA 1/2 on Linux: one hardware queue, because prompts can hang with more (GPU_MAX_HW_QUEUES changes it)"); }
 }
 /// Whether all streams share one hardware queue (Linux; on Windows a record is what sends off the work before it): then an event recorded after a copy holds up the kernels of every stream until the copy is done.
 pub fn one_queue() -> bool { static ONE: OnceLock<bool> = OnceLock::new(); *ONE.get_or_init(|| cfg!(target_os = "linux") && std::env::var("GPU_MAX_HW_QUEUES").is_ok_and(|v| v.trim() == "1")) }
 #[cfg(test)]
 #[test] fn finds_rdna2_alone() {
-    for (v, want) in [(&[0, 100300][..], true), (&[0, 100302, 100301], true), (&[0, 110000], false), (&[0, 100300, 110000], false), (&[0, 120001], false), (&[0, 90010], false), (&[90012, 100301], true), (&[90012, 110000], false), (&[0], false), (&[], false)] { assert_eq!(only_rdna2(v), want, "{v:?}"); }
+    for (v, want) in [(&[0, 100300][..], true), (&[0, 100100], true), (&[0, 100302, 100301], true), (&[0, 110000], false), (&[0, 100300, 110000], false), (&[0, 100100, 110000], false), (&[0, 120001], false), (&[0, 90010], false), (&[90012, 100301], true), (&[90012, 100100], true), (&[90012, 110000], false), (&[0], false), (&[], false)] { assert_eq!(only_rdna2(v), want, "{v:?}"); }
 }
 pub fn init(want: Option<usize>) -> Result<(), String> {
     if API.get().is_some() { return Ok(()); }

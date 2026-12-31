@@ -254,15 +254,15 @@ pub fn judge(name: &str, chip: &str) -> (State, &'static str) {
     use State::*;
     const UNTESTED: (State, &str) = (Good, "Should work, but nobody has reported trying it on this card yet.");
     const NEW: (State, &str) = (Look, "Experimental: RDNA 4 has its own code, and few people have tried it.");
-    const OLD: (State, &str) = (Look, "Experimental: RDNA 2 has no matrix units, so prompts are read more slowly.");
+    const OLD: (State, &str) = (Look, "Experimental: RDNA 1/2 have no matrix units, so prompts are read more slowly.");
     const INSIDE: (State, &str) = (Look, "Graphics inside a processor. RDNA 3 and 3.5 are experimental, older ones do not work.");
-    const NO: (State, &str) = (Bad, "This card does not work with Pyroclast. It needs a Radeon RX 6600 or newer.");
+    const NO: (State, &str) = (Bad, "This card does not work with Pyroclast. It needs a Radeon RX 5600/5700 or newer.");
     let n = name.to_uppercase().replace("(TM)", "");
     let words: Vec<&str> = n.split_whitespace().collect();
     let after = |w: &str| words.iter().position(|x| *x == w).and_then(|i| words.get(i + 1)).and_then(|x| x.parse::<u32>().ok());
     if let Some(x) = after("RX") {
         let tested = ["RX 7900 XTX", "RX 7900 XT", "RX 7800 XT", "RX 9070 XT", "RX 9060 XT", "RX 6800 XT"].iter().any(|t| n.ends_with(t));
-        return match x { _ if tested => (Good, "Pyroclast has been run on this card."), 7000..=7999 => UNTESTED, 9000..=9999 => NEW, 6600..=6999 => OLD, _ => NO };
+        return match x { _ if tested => (Good, "Pyroclast has been run on this card."), 7000..=7999 => UNTESTED, 9000..=9999 => NEW, 5000..=5999 => OLD, 6600..=6999 => OLD, _ => NO };
     }
     if let Some(w) = words.iter().find(|w| w.len() == 5 && w[1..].parse::<u32>().is_ok()) {
         match &w[..2] { "W7" => return UNTESTED, "R9" => return NEW, "W6" if *w == "W6800" => return OLD, _ => {} }
@@ -271,7 +271,7 @@ pub fn judge(name: &str, chip: &str) -> (State, &'static str) {
     match chip {
         "gfx1100" | "gfx1101" | "gfx1102" => UNTESTED,
         "gfx1200" | "gfx1201" => NEW,
-        "gfx1030" | "gfx1031" | "gfx1032" => OLD,
+        "gfx1010" | "gfx1011" | "gfx1012" | "gfx1030" | "gfx1031" | "gfx1032" => OLD,
         "gfx1103" | "gfx1150" | "gfx1151" | "gfx1152" | "gfx1153" => INSIDE,
         "" => (Look, "This name says nothing about the chip. \"pyroclast probe\" tests the card itself; it needs no model."),
         _ => NO,
@@ -352,7 +352,7 @@ mod tests {
     use super::{judge, State::*};
     #[test] fn knows_the_cards() {
         for (name, chip, want) in [("AMD Radeon RX 7900 XTX", "", Good), ("AMD Radeon RX 7600", "", Good), ("AMD Radeon RX 9070 XT", "", Good), ("AMD Radeon RX 9070", "", Look), ("AMD Radeon RX 6700 XT", "", Look), ("AMD Radeon RX 6500 XT", "", Bad),
-            ("AMD Radeon RX 5700 XT", "", Bad), ("AMD Radeon RX 580", "", Bad), ("AMD Radeon PRO W7900", "", Good), ("AMD Radeon PRO W6800", "", Look), ("AMD Radeon PRO W6600", "gfx1032", Look), ("AMD Radeon AI PRO R9700", "", Look),
+            ("AMD Radeon RX 5700 XT", "", Look), ("AMD Radeon RX 580", "", Bad), ("AMD Radeon PRO W7900", "", Good), ("AMD Radeon PRO W6800", "", Look), ("AMD Radeon PRO W6600", "gfx1032", Look), ("AMD Radeon AI PRO R9700", "", Look),
             ("AMD Radeon(TM) Graphics", "gfx1036", Look), ("AMD Radeon 780M", "", Look), ("AMD Radeon 780M Graphics", "", Look), ("an AMD card", "gfx1100", Good), ("an AMD card", "gfx906", Bad), ("an AMD card", "", Look)] {
             assert_eq!(judge(name, chip).0, want, "{name} {chip}");
         }
