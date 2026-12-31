@@ -185,13 +185,41 @@ template <int I> DEV f32 fma_of(f32 t, f32 w, f32 c) {
     __asm__("v_fmac_f32_dpp %0, %1, %2 dpp8:[%c3,%c3,%c3,%c3,%c3,%c3,%c3,%c3] fi:1" : "+v"(c) : "v"(t), "v"(w), "i"(I));
     return c;
 }
+#if RDNA1
+// RDNA 1 has no dot-product instructions. Convert the two halves of a packed f16 pair
+// once, then use the ordinary f32 DPP multiply-add for every output row. This avoids
+// re-converting the broadcast operand for each of the eight lanes.
+struct Half2 { f32 lo, hi; };
+DEV Half2 halves(u32 v) {
+    const f16x2s x = __builtin_bit_cast(f16x2s, v);
+    return Half2{(f32)x[0], (f32)x[1]};
+}
+template <int I> DEV f32 fma2_of(Half2 t, Half2 w, f32 c) {
+    c = fma_of<I>(t.lo, w.lo, c);
+    c = fma_of<I>(t.hi, w.hi, c);
+    return c;
+}
+template <int I = 0> DEV void dots_of_half(Half2 t, Half2 w, f32x8& c) {
+    c[I] = fma2_of<I>(t, w, c[I]);
+    if constexpr (I < 7) dots_of_half<I + 1>(t, w, c);
+}
+template <int FROM, int I = 0> DEV void dots_four_half(Half2 t, Half2 w, f32x4& c) {
+    c[I] = fma2_of<FROM + I>(t, w, c[I]);
+    if constexpr (I < 3) dots_four_half<FROM, I + 1>(t, w, c);
+}
+#endif
 template <int I = 0> DEV void fmas_of(f32 t, f32 w, f32x8& c) {
     c[I] = fma_of<I>(t, w, c[I]);
     if constexpr (I < 7) fmas_of<I + 1>(t, w, c);
 }
 template <int I = 0> DEV void dots_of(u32 t, u32 w, f32x8& c) {
+#if RDNA1
+    (void)I;
+    dots_of_half<0>(halves(t), halves(w), c);
+#else
     c[I] = dot2_of<I>(t, w, c[I]);
     if constexpr (I < 7) dots_of<I + 1>(t, w, c);
+#endif
 }
 // The same with four whole numbers of 8 bits each.
 template <int I> DEV i32 dot4_of(u32 t, u32 w, i32 c) {
@@ -224,20 +252,39 @@ DEV Row16 lead(Row16 t) {
 }
 // `mmuls` for rows that lie as `mm_lead` says: nothing has to be copied. The same sums in the same order.
 template <int Q> DEV void mmuls_led(Row16 t, const Row16 (&w)[Q], f32x8 (&c)[Q]) {
+#if RDNA1
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+        const Half2 th = halves(t.w[k]);
+#pragma unroll
+        for (int q = 0; q < Q; ++q) dots_of_half<0>(th, halves(w[q].w[k]), c[q]);
+    }
+#else
 #pragma unroll
     for (int q = 0; q < Q; ++q)
 #pragma unroll
         for (int k = 0; k < 8; ++k) dots_of(t.w[k], w[q].w[k], c[q]);
+#endif
 }
 // Four of `mmul_led`'s results: those of rows 0 .. 7 of 16, or with FROM = 4 those of the others.
 template <int FROM, int I = 0> DEV void dots_of_four(u32 t, u32 w, f32x4& c) {
+#if RDNA1
+    (void)I;
+    dots_four_half<FROM, 0>(halves(t), halves(w), c);
+#else
     c[I] = dot2_of<FROM + I>(t, w, c[I]);
     if constexpr (I < 3) dots_of_four<FROM, I + 1>(t, w, c);
+#endif
 }
 template <int FROM = 0> DEV f32x4 mmul_led(f16x16 t, f16x16 w, f32x4 c) {
     const Row16 a = __builtin_bit_cast(Row16, t), b = __builtin_bit_cast(Row16, w);
+#if RDNA1
+#pragma unroll
+    for (int k = 0; k < 8; ++k) dots_four_half<FROM, 0>(halves(a.w[k]), halves(b.w[k]), c);
+#else
 #pragma unroll
     for (int k = 0; k < 8; ++k) dots_of_four<FROM>(a.w[k], b.w[k], c);
+#endif
     return c;
 }
 // The sum of a lane's own row on top of `c`, and the sums of the rows in the order `mm_lead` as `mmul_led` gives its results.

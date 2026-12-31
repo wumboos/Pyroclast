@@ -79,5 +79,58 @@ Short generations are slow because RDNA1 has no dot-product instructions (the fa
 - `nemochonk.cpp` crashes AMD clang 23 when targeting gfx1010; the full kernel build is therefore not recommended yet.
 - `probe` exits nonzero when `PYROCLAST_KERNELS` omits other model kernels; its hardware checks themselves pass.
 - Model loading is slow on the test machine (~13 min cold for the GSQ IQ3_XXS + 21.7 GB Q8_0 ngram table).
-- Performance is well below PolyStrata on the same card; correctness was verified only by short generations, not by a full `pyroclast check` / `bench` run.
-- RDNA1 kernel optimizations (packed FP16, better DPP scheduling or native half2 operations where the ISA permits) are not implemented yet.
+- Performance is below PolyStrata on the same card; correctness was verified by short generations, `probe`, and `bench`, not yet by a full `pyroclast check` run.
+- Only the f16 dot-product fallback has been optimized; packed-FP16 / other kernel tuning is not done yet.
+
+## Tuning experiments (RX 5700 XT 8 GB)
+
+Tested on the same VM106 setup with GSQ-RCO IQ3_XXS, `--ctx 8192 --reserve 2 --threads 12`, `bench --pp 1024 --tg 128 --rounds 2`. All numbers are tok/s unless noted.
+
+### 1. RDNA1 dot-product fallback optimization
+
+Initial fallback did `mov_dpp8` + two f16→f32 conversions + two FMAs per output lane for every `dot2_of`. The optimized version converts each packed f16 pair once, then accumulates both halves with two `v_fmac_f32_dpp` instructions per lane (`dots_of_half`, `dots_four_half`, `mmul_led`, `mmuls_led`). `probe` still passes the f16 tiny-number / data-order checks.
+
+| build | read 1024 tokens | write 128 tokens | CPU per token | tokens/pass |
+|---|---|---|---|---|
+| initial fallback | 319 / 323 | 61.1 / 71.3 | 6.23 / 5.12 ms | 1.53 / 2.54 |
+| optimized fallback | **420 / 483** | 62.0 / 72.3 | 6.16 / 5.13 ms | 1.53 / 2.70 |
+
+Prompt reading improved by **+32 % / +50 %**; decode was essentially unchanged because it is dominated by expert swapping/PCIe. The optimization was merged into `kernels/prelude.h`.
+
+### 2. Built-in `tune` sweep (`tune --n 200`, 4 chats, mean writing tok/s)
+
+| knob | values | results |
+|---|---|---|
+| `swaps` | 16 / 8 / 24 / 32 | 55.3 / 56.8 / 57.1 / 57.3 |
+| `guess` | 0 / 3 / 5 / 7 | 53.5 / 55.7 / 57.2 / 54.6 |
+| `bar` | 0.2 / 0.35 / 0.5 | 51.8 / 55.4 / 57.3 |
+| `memory` | 80 / 160 / 240 | 55.5 / 57.2 / 55.9 |
+| `copy` | 3 / 7 / 15 | 57.1 / 56.7 / 55.2 |
+
+Differences outside `bar 0.2` / `guess 0` were within run-to-run noise (~±2 tok/s). Defaults `swaps=16, guess=5, bar=0.35, memory=160, copy=7` are fine; `guess=5` is clearly better than turning guessing off.
+
+### 3. Startup settings (bench)
+
+| settings | read | write | experts in VRAM |
+|---|---|---|---|
+| `--reserve 2 --threads 12` (baseline) | 420 / 483 | 62.0 / 72.3 | 2413 |
+| `--reserve 1.5 --threads 12` | 416 / 448 | 63.7 / 71.1 | 2790 |
+| `--reserve 1.5 --threads 12 --swaps 32 --bar 0.5` | 420 / 471 | 64.5 / 71.8 | 2790 |
+| `--reserve 1.5 --threads 14 --belt 8 --swaps 32 --bar 0.5` | 408 / 413 | **43.4 / 45.6** | 2790 |
+| `--reserve 1.5 --threads 14 --belt 4 --swaps 32 --bar 0.5` | 411 / 431 | **42.0 / 46.6** | 2790 |
+
+- **`--threads 14` is the regression**: CPU time per token doubled (7.7–10.2 ms vs ~5 ms) and writing fell ~35 %; keep `--threads 12` on the 14-core host.
+- `--reserve 1.5` adds experts in VRAM (2413 → 2790) but writing was roughly flat; keep `--reserve 2` for headroom.
+- `--belt 8` did not improve anything; auto/4 is fine.
+- Load time is dominated by reading ~37 GB of model + ngram table from disk (110–423 s when partially cached, 778 s cold). Page-locked 35 GB evicts the page cache between runs, so repeat loads vary a lot.
+
+**Recommended VM106 Pyroclast invocation:**
+
+```bash
+./target/release/pyroclast serve \
+  --model /path/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf \
+  --ctx 8192 --reserve 2 --threads 12 --bind 127.0.0.1 --port 8084
+```
+
+A `--prefill-cpu-cost 2` run was attempted but did not finish within a 520 s timeout because of a cold model load; not measured yet.
+
