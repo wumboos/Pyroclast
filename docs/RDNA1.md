@@ -79,7 +79,7 @@ Short generations are slow because RDNA1 has no dot-product instructions (the fa
 - `nemochonk.cpp` crashes AMD clang 23 when targeting gfx1010; the full kernel build is therefore not recommended yet.
 - `probe` exits nonzero when `PYROCLAST_KERNELS` omits other model kernels; its hardware checks themselves pass.
 - Model loading is slow on the test machine (~13 min cold for the GSQ IQ3_XXS + 21.7 GB Q8_0 ngram table).
-- Performance is below PolyStrata on the same card; correctness was verified by short generations, `probe`, and `bench`, not yet by a full `pyroclast check` run.
+- Decode is slightly below PolyStrata on the same card in the standard-v1 suite, while prompt processing is faster; correctness was verified by `probe`, `bench`, short generations and the standard-v1 sanity checks (10/12, same I2/R4 failures as PolyStrata GSQ), not yet by a full `pyroclast check` run.
 - Only the f16 dot-product fallback has been optimized; packed-FP16 / other kernel tuning is not done yet.
 
 ## Tuning experiments (RX 5700 XT 8 GB)
@@ -133,4 +133,21 @@ Differences outside `bar 0.2` / `guess 0` were within run-to-run noise (~±2 tok
 ```
 
 A `--prefill-cpu-cost 2` run was attempted but did not finish within a 520 s timeout because of a cold model load; not measured yet.
+
+## Standard-v1 benchmark (RX 5700 XT 8 GB)
+
+GSQ-RCO IQ3_XXS, `serve --ctx 32768 --reserve 2 --threads 12 --bind 127.0.0.1 --port 8084`, 2413 of 10240 experts in VRAM, ready after 874 s cold, suite runtime 5 min 23 s after load. The frozen `standard-v1` suite (21/21 required requests, 0 failed) ran against Pyroclast through a small shim that only supplies the Strata `/health`, `/props`, `/v1/status` and `/metrics` status fields; chat completions and all timings are Pyroclast's.
+
+Reference is the PolyStrata GSQ-RCO IQ3_XXS standard-v1 run on the same card (131072 ctx, q8_0 KV, MTP).
+
+| Case | Pyroclast prompt tok/s | PolyStrata prompt tok/s | Pyroclast decode tok/s | PolyStrata decode tok/s | Pyroclast TTFT s | PolyStrata TTFT s |
+|---|---|---|---|---|---|---|
+| short (~80 tok) | n/a | n/a | 57.2 (51.3–58.6) | 60.6 (43.1–61.7) | 1.34 (1.03–3.50) | 0.52 (0.38–0.61) |
+| prompt-4k | **490.2** (466.7–528.7) | 442.3 (424.4–460.3) | 52.2 (51.2–52.4) | 56.1 (43.5–56.7) | 9.04 (8.41–9.50) | 9.21 (8.85–9.58) |
+| prompt-16k | **475.4** (446.9–524.5) | 448.0 (446.7–465.5) | 46.1 (39.3–48.6) | 44.9 (43.6–59.4) | 35.65 (32.30–37.52) | 36.55 (35.18–36.65) |
+
+- Prompt reading is **+10.8 % (4k)** and **+6.1 % (16k)** faster than PolyStrata; decode is **−5.6 % (short)**, **−6.9 % (4k)** and **+2.7 % (16k)** respectively.
+- Sanity: **10/12** for both (instruction 3/4, retrieval 3/4, tool calls 4/4); the same two cases fail, `I2` and `R4`, because the answer is not a single strict JSON value.
+- 16k requests were capped on 2/3 Pyroclast runs vs 3/3 PolyStrata runs, so their total times are not directly comparable (42.6 s vs 48.1 s).
+- The report is marked **nonconforming** only because the Strata commit is unknown and the model file was not hashed; all 21 required requests completed.
 
